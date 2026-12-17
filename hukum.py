@@ -732,6 +732,9 @@ class Orb:
             x = ax + aw // 2 - int(self.D * self.s / 2)
             y = ay + ah - self.ch - int(10 * self.s)
         self.root.geometry(f"{self.cw}x{self.ch}+{x}+{y}")
+        if (x, y) != getattr(self, "_logged_xy", None):
+            self._logged_xy = (x, y)
+            log(f"Orb at {x},{y} (screen {self.stage or main_work_area()})")
 
     def _set(self, kind: str, text: str) -> None:
         now = time.time()
@@ -1361,6 +1364,11 @@ def set_stage(mon) -> None:
             os.remove(path)
     except OSError:
         pass
+    if HUD_REF is not None:  # move the orb there now
+        try:
+            HUD_REF.q.put(("stage", work_area_of(mon) if mon else None))
+        except Exception:
+            pass
 
 
 def load_stage() -> None:
@@ -1833,6 +1841,8 @@ ROUTES THAT WORK
 - Leave the user's window layout alone: don't maximise, minimise or move windows unless the command asks for it.
 - Do the job the way the user would see it done. Never swap in a different method (e.g. generating an image file instead of drawing) without asking with done first.
 - An app opened but isn't in front: `focus` it by title.
+- Moving YOU (the Hukum orb), e.g. "bring yourself to the middle screen": `place` with target "orb" and `monitor`. You can't see your own orb in the window list; that's normal.
+- Apps' own keyboard shortcuts beat hunting through small panels. Berrycast (screen recorder, must be running): ctrl+alt+r starts recording, ctrl+alt+p pauses or resumes, ctrl+alt+c shows or hides its control bar. Don't click its side tab. After starting, check (control bar, timer or a screenshot) before saying it's recording.
 - The console window titled "Hukum" shows YOUR OWN log. It is not another program; ignore it when reading the screen.
 - Arranging windows: `place` puts a window (by part of its title) on part of the main screen: left, right, top-left, bottom-right, left-third…, or 'x,y,w,h' fractions. Add `monitor` (left, middle, right) for the user's other screens. This app's own console window is titled "Hukum"; the Claude app's window is titled "Claude".
 - Copying a picture: put the reference and the drawing app side by side first, then take ONE screenshot that shows both, measure the reference carefully (proportions, colours, counts), and reproduce it to scale.
@@ -2569,6 +2579,10 @@ class Agent:
         if t == "focus":
             return self.screen.focus(a.get("target") or "")
         if t == "place":
+            if re.fullmatch(r"\s*(?:the\s+)?(?:hukum|orb|hukum orb|yourself|you|your orb)\s*", a.get("target") or "", re.I):
+                which = a.get("monitor") or "main"
+                set_stage(None if which.lower() in ("main", "primary") else pick_monitor(which))
+                return f"Moved the Hukum orb to the bottom centre of the {which} screen."
             return self.screen.place(a.get("target") or "", a.get("where") or "", a.get("monitor") or "main")
         if t == "wait":
             time.sleep(max(0.0, min(float(a.get("seconds") or 1), 8.0)))
