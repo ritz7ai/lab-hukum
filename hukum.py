@@ -59,7 +59,7 @@ AGREED_PATH = os.path.join(HERE, ".agreed")
 
 from dotenv import load_dotenv  # noqa: E402
 
-load_dotenv(ENV_PATH)
+load_dotenv(ENV_PATH, override=True)  # .env wins over settings inherited from an older copy after a restart
 
 import anthropic  # noqa: E402
 import keyboard  # noqa: E402
