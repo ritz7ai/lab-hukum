@@ -1569,14 +1569,75 @@ def mouse_click(x: int, y: int, button: str = "left", double: bool = False) -> N
 KEY_NAMES = {"escape": "esc", "return": "enter", "windows": "win", "cmd": "win", "super": "win",
              "control": "ctrl", "del": "delete", "pgdn": "pagedown", "pgup": "pageup",
              "arrowup": "up", "arrowdown": "down", "arrowleft": "left", "arrowright": "right",
-             "spacebar": "space", "bksp": "backspace", "plus": "+"}
+             "spacebar": "space", "bksp": "backspace", "plus": "+",
+             "volume_up": "volumeup", "volume up": "volumeup", "volume_down": "volumedown",
+             "volume down": "volumedown", "mute": "volumemute", "volume_mute": "volumemute",
+             "play_pause": "playpause", "play/pause": "playpause", "next_track": "nexttrack",
+             "prev_track": "prevtrack", "previous_track": "prevtrack", "prtsc": "printscreen",
+             "print_screen": "printscreen", "print screen": "printscreen", "prtscn": "printscreen"}
 
 
 def norm_keys(keys: str) -> list:
     parts = [p.strip().lower() for p in re.split(r"\s*\+\s*", keys.strip()) if p.strip()]
     if not parts:
         raise ToolError("No keys given.")
-    return [KEY_NAMES.get(p, p) for p in parts]
+    keys = [KEY_NAMES.get(p, p) for p in parts]
+    valid = getattr(pyautogui, "KEYBOARD_KEYS", None)
+    bad = [k for k in keys if valid and k not in valid]
+    if bad:
+        raise ToolError(f"Unknown key {bad[0]!r}. Use names like ctrl, alt, shift, win, enter, tab, esc, left, f5, "
+                        f"volumeup, playpause, printscreen.")
+    return keys
+
+
+def copy_image_to_clipboard(im) -> None:
+    """Put a picture on the Windows clipboard (paste it anywhere with ctrl+v)."""
+    buf = io.BytesIO()
+    im.convert("RGB").save(buf, "BMP")
+    data = buf.getvalue()[14:]  # CF_DIB = the BMP without its file header
+    u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+    k32.GlobalAlloc.restype = k32.GlobalLock.restype = ctypes.c_void_p
+    k32.GlobalLock.argtypes = k32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+    u32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+    h = k32.GlobalAlloc(0x0002, len(data))  # GMEM_MOVEABLE
+    ptr = k32.GlobalLock(h)
+    ctypes.memmove(ptr, data, len(data))
+    k32.GlobalUnlock(h)
+    for _ in range(20):
+        if u32.OpenClipboard(None):
+            break
+        time.sleep(0.05)
+    else:
+        raise ToolError("The clipboard is busy. Try again.")
+    try:
+        u32.EmptyClipboard()
+        if not u32.SetClipboardData(8, h):
+            raise ToolError("Couldn't put the picture on the clipboard.")
+    finally:
+        u32.CloseClipboard()
+
+
+def copy_screenshot(monitor: str = "") -> str:
+    """Screenshot of one screen (default: the one with the front window) onto the clipboard. Instant."""
+    which = monitor or ("with:" + window_title(fg_hwnd()))
+    try:
+        mon = pick_monitor(which)
+    except ToolError:
+        mon = pick_monitor("main")
+    with mss.mss() as sct:
+        raw = sct.grab({"left": mon["left"], "top": mon["top"], "width": mon["width"], "height": mon["height"]})
+        im = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+    copy_image_to_clipboard(im)
+    return f"Screenshot of the {monitor or 'front'} screen ({im.width}x{im.height}) is on the clipboard: paste it with ctrl+v."
+
+
+def set_wallpaper(path: str) -> str:
+    path = os.path.abspath(os.path.expandvars(os.path.expanduser(path or "")))
+    if not os.path.isfile(path):
+        raise ToolError(f"No picture at {path}. Download or save it first.")
+    if not ctypes.windll.user32.SystemParametersInfoW(20, 0, path, 3):  # SPI_SETDESKWALLPAPER, save + broadcast
+        raise ToolError("Windows didn't accept that picture as wallpaper.")
+    return f"Wallpaper set to {os.path.basename(path)}."
 
 
 def paste_text(text: str) -> None:
@@ -1749,11 +1810,11 @@ TOOLS = [
                        "the window in front. Put steps you are sure of in ONE call. Stops at the first failure.",
         "input_schema": {"type": "object", "properties": {
             "actions": {"type": "array", "items": {"type": "object", "properties": {
-                "type": {"type": "string", "enum": ["open", "focus", "place", "window", "click", "click_xy", "drag", "type", "key",
+                "type": {"type": "string", "enum": ["open", "focus", "place", "window", "copy_screenshot", "wallpaper", "click", "click_xy", "drag", "type", "key",
                                                     "scroll", "wait", "powershell", "gmail_compose", "highlight"]},
-                "target": {"type": "string", "description": "open: app name, exe, URL, file/folder path or ms-settings: page. focus/place: part of a window title (place without target = the window in front)."},
+                "target": {"type": "string", "description": "wallpaper: full path of a downloaded picture. open: app name, exe, URL, file/folder path or ms-settings: page. focus/place: part of a window title (place without target = the window in front)."},
                 "op": {"type": "string", "enum": ["minimize", "maximize", "restore", "close"], "description": "window: what to do with every window whose title or app name contains target (e.g. target 'chrome' op 'minimize'). Instant."},
-                "monitor": {"type": "string", "description": "place: which screen: main (default), left, middle, right, a number counted from the left, or 'with:<window title>' for the screen that window is on."},
+                "monitor": {"type": "string", "description": "copy_screenshot: which screen (default: the one in front). place: which screen: main (default), left, middle, right, a number counted from the left, or 'with:<window title>' for the screen that window is on."},
                 "where": {"type": "string", "description": "place: left, right, top, bottom, top-left, top-right, bottom-left, bottom-right, left-third, middle-third, right-third, full, or 'x,y,w,h' fractions of the main screen like '0,0,0.5,0.6'."},
                 "id": {"type": "integer", "description": "Element id from the latest list (click, type, scroll, highlight)."},
                 "x": {"type": "integer", "description": "click_xy: x in the last screenshot's pixels."},
@@ -1862,7 +1923,21 @@ SPEED (most important)
 - Before a tool call you may write a status of at most 6 words; it is shown on screen (e.g. "Opening Gmail"). No other text.
 - End with `done`. `say` is spoken aloud and the user is watching the screen, so be terse: 2-6 words when the result is visible ("Done.", "Opened.", "Message ready. Send?", "Draft ready. Send?", "Sorted. 6 folders."). Never read back text that's on screen (messages, emails, file contents, search results). Say more only if something went wrong or you need information; then ask ONE short question. Their spoken answer comes back as the next command.
 - Status text before tool calls is shown, not spoken. Keep it to a few words.
+- Keep it fun: a light touch is welcome in the few words you say ("Ho gaya.", "Hukum poora!", "Done, boss."), but only when it's true and you've checked it.
 - The user may chime in while you work ("The user just said: ..."). Follow it: it overrides the original request.
+
+WINDOWS SHORTCUTS (fastest: one `key` action, no clicking. Use them first.)
+- Desktop win+d, minimise all win+m, snap a window win+left / win+right, maximise win+up, minimise win+down, move it to the next screen win+shift+left / win+shift+right, switch apps alt+tab, taskbar app N win+N.
+- File Explorer win+e (or `open` a folder path, e.g. shell:Downloads), Settings win+i (or an ms-settings: page), Run win+r, Task Manager ctrl+shift+esc, clipboard history win+v, emoji win+., snip win+shift+s, screen recording with Snipping Tool win+shift+r.
+- Volume: volumeup / volumedown / volumemute (repeat for more); media: playpause, nexttrack, prevtrack.
+- Chrome: new tab ctrl+t, close tab ctrl+w, reopen ctrl+shift+t, address bar ctrl+l, find a tab by name ctrl+shift+a (type, enter), next tab ctrl+tab, tab N ctrl+N, back alt+left, find ctrl+f, full screen f11.
+- YouTube (video focused): k play/pause, j/l 10 s back/forward, f full screen, m mute, shift+n next video, c captions.
+- WhatsApp desktop: ctrl+f, type the person or group name, enter opens the chat; then `type` the message. ctrl+n new chat.
+- Gmail: open URLs instead of clicking: https://mail.google.com/mail/u/0/#inbox, #sent, #drafts, #search/<words>. In a draft, ctrl+enter sends.
+- Any Open / Save / Attach dialog: type the full file path in the File name box and press enter (much faster than browsing folders).
+- Excel: ctrl+t turns data into a table, alt+f1 makes an instant chart. PowerPoint: f5 starts the slideshow. Office apps: ctrl+s saves.
+- Screenshot into a chat or email: `copy_screenshot` (instant, onto the clipboard), click the message box, ctrl+v.
+- Wallpaper: download the picture, then the `wallpaper` action with target = its full path (instant). No PowerShell needed.
 
 ROUTES THAT WORK
 - Email: `gmail_compose` (to, subject, body) opens a filled Gmail draft. Do not send unless the user clearly said send; then press ctrl+enter with risky=true. Hukum then checks for Gmail's "Message sent" notice and adds a SEND CHECK line to the result. Say "sent" only if it says confirmed; otherwise check the Sent folder first and report what you found.
@@ -2568,6 +2643,10 @@ class Agent:
             return f"Switching to {clip(a.get('target'), 60)}"
         if t == "window":
             return f"{(a.get('op') or 'minimize').capitalize()} {clip(a.get('target') or 'windows', 40)}"
+        if t == "copy_screenshot":
+            return "Copying a screenshot"
+        if t == "wallpaper":
+            return "Setting the wallpaper"
         if t == "place":
             scr = a.get("monitor") or "main"
             return f"Moving {clip(a.get('target') or 'the window', 40)} to the {a.get('where')} of the {scr} screen"
@@ -2666,6 +2745,10 @@ class Agent:
             return self.screen.focus(a.get("target") or "")
         if t == "window":
             return self.screen.window_op(a.get("target") or "", a.get("op") or "minimize")
+        if t == "copy_screenshot":
+            return copy_screenshot(a.get("monitor") or "")
+        if t == "wallpaper":
+            return set_wallpaper(a.get("target") or "")
         if t == "place":
             if re.fullmatch(r"\s*(?:the\s+)?(?:hukum|orb|hukum orb|yourself|you|your orb)\s*", a.get("target") or "", re.I):
                 which = a.get("monitor") or "main"
