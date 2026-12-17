@@ -1,0 +1,5 @@
+# Copy this file to my-words.txt, then list the names, brands and words you say often,
+# and how speech recognition tends to mishear them. One per line. This file stays on your PC.
+"cloud", "clod", "clock" = Claude (the AI app)
+"chart" = chat
+People I message often: Priya, Rahul

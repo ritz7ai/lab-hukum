@@ -1,0 +1,14 @@
+# your secrets and personal data never leave your PC
+.env
+.agreed
+my-words.txt
+logs/
+reports/
+inbox.txt
+# made on first run
+.venv/
+Hukum.vbs
+hukum.ico
+Voice Pilot.vbs
+voice-pilot.ico
+__pycache__/
