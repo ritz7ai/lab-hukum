@@ -1139,6 +1139,18 @@ class Screen:
                 continue
         return out
 
+    def front_texts(self) -> list:
+        """All names and values in the window in front (no limit): used to check confirmations."""
+        h = fg_hwnd()
+        root = auto.ControlFromHandle(h) if h else None
+        if root is None:
+            return []
+        try:
+            items = self._collect_fast(root.Element)
+        except Exception:
+            items = self._collect_slow(root, budget=1.5)
+        return [x for it in items for x in (it[2], it[4]) if x]
+
     def _collect_slow(self, root_ctrl, budget: float = 2.5) -> list:
         out, t0 = [], time.time()
         for c, _depth in auto.WalkControl(root_ctrl, includeTop=False, maxDepth=30):
@@ -1710,6 +1722,11 @@ def ps_risky(cmd: str) -> str:
     return (m.group(1) or m.group(2) or m.group(0)).strip() if m else ""
 
 
+EMAIL_WINDOWS = re.compile(r"gmail|\bmail\b|outlook|inbox|compose", re.I)
+SENT_NOTICE = re.compile(r"\b(?:message|email|mail) sent\b|\byour message has been sent\b|\bsent\.?\s+undo\b", re.I)
+SENDING_NOTICE = re.compile(r"\bsending\b", re.I)
+SENT_CLAIM = re.compile(r"\b(?:sent|send it|delivered|it'?s gone|emailed)\b", re.I)
+NOT_CLAIM = re.compile(r"\b(?:not|n't|didn'?t|draft|couldn'?t|unable|failed|check)\b", re.I)
 AI_APPS = re.compile(r"\b(claude|chatgpt|gemini|copilot|perplexity|grok)\b", re.I)
 YES_FOLLOWUP = re.compile(r"^\W*(?:yes|yeah|yep|yup|ok|okay|sure|haan|ha|han|go ahead|do it|confirm|correct|"
                           r"send|post|delete|create|bhej\w*|kar\w*)\b", re.I)
@@ -1848,7 +1865,7 @@ SPEED (most important)
 - The user may chime in while you work ("The user just said: ..."). Follow it: it overrides the original request.
 
 ROUTES THAT WORK
-- Email: `gmail_compose` (to, subject, body) opens a filled Gmail draft. Do not send unless the user clearly said send; then press ctrl+enter with risky=true.
+- Email: `gmail_compose` (to, subject, body) opens a filled Gmail draft. Do not send unless the user clearly said send; then press ctrl+enter with risky=true. Hukum then checks for Gmail's "Message sent" notice and adds a SEND CHECK line to the result. Say "sent" only if it says confirmed; otherwise check the Sent folder first and report what you found.
 - Reading the web: open the page in the browser and read it from the control list (get_ui gives the text) or a screenshot; scroll for more. Don't download pages with PowerShell (Invoke-WebRequest, curl): it needs the user's approval and is slower.
 - Web: open https://www.google.com/search?q=... ; YouTube: https://www.youtube.com/results?search_query=... ; maps: https://www.google.com/maps/search/...
 - Settings: open ms-settings:display, ms-settings:nightlight, ms-settings:colors (dark mode), ms-settings:bluetooth, ms-settings:sound, ms-settings:network-wifi, ms-settings:personalization-background, ms-settings:apps.
@@ -2290,6 +2307,7 @@ class Agent:
         log("COMMAND:", command)
         self._drain()
         self.claude_ok = bool(re.search(r"\bclaude\b", command, re.I))
+        self.unverified_send, self.send_gate_used = False, False
         self.preapproved = bool(YES_FOLLOWUP.match(command) and len(command.split()) <= 8
                                 and getattr(self, "last_question", "").rstrip().endswith("?")
                                 and time.time() - getattr(self, "last_done_at", 0) < 180)
@@ -2446,7 +2464,15 @@ class Agent:
                 return [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64}},
                         {"type": "text", "text": f"Screenshot {w}x{h}. click_xy uses these pixels."}], False, None
             if name == "done":
-                return "ok", False, (inp.get("say") or "Done.")
+                say = inp.get("say") or "Done."
+                if (getattr(self, "unverified_send", False) and not getattr(self, "send_gate_used", False)
+                        and SENT_CLAIM.search(say) and not NOT_CLAIM.search(say)):
+                    self.send_gate_used = True
+                    log("BLOCKED an unconfirmed 'sent':", say)
+                    return ("Not yet: the email's sending was NOT confirmed (no 'Message sent' notice). Check now, "
+                            "e.g. open the Sent folder or Drafts, and only then call done with what you actually "
+                            "found.", True, None)
+                return "ok", False, say
             if name == "act":
                 return self.act(inp)
             return f"Unknown tool {name}.", True, None
@@ -2486,6 +2512,31 @@ class Agent:
             self.preapproved = False
             return True
         return False
+
+    def is_email_send(self, a: dict) -> bool:
+        """This action sends an email (Send button, Ctrl+Enter or a model-flagged send) in a mail window."""
+        if not EMAIL_WINDOWS.search(window_title(fg_hwnd())):
+            return False
+        t = a.get("type")
+        if t == "key":
+            return tuple(norm_keys(a.get("keys", "x"))) in (("ctrl", "enter"), ("ctrl", "shift", "enter"))
+        if t == "click" and a.get("id") is not None:
+            return bool(re.match(r"\s*send\b", self.screen.meta.get(a.get("id"), ("", "", None))[1] or "", re.I))
+        return bool(a.get("risky") and re.match(r"\s*send\b", a.get("why") or "", re.I) and t in ("click", "click_xy", "key"))
+
+    def verify_sent(self, seconds: float = 7.0) -> tuple:
+        """Wait for the mail app's own confirmation ("Message sent"). Returns (confirmed, what we saw)."""
+        end, sending = time.time() + seconds, False
+        while time.time() < end:
+            time.sleep(0.6)
+            try:
+                texts = self.screen.front_texts()
+            except Exception as e:
+                return False, f"couldn't read the screen ({type(e).__name__})"
+            if any(SENT_NOTICE.search(x) for x in texts):
+                return True, "the mail app showed 'Message sent'"
+            sending = sending or any(SENDING_NOTICE.search(x) for x in texts)
+        return False, "it was still 'Sending…'" if sending else "no 'Message sent' notice appeared"
 
     def guard(self, a: dict):
         t = a.get("type")
@@ -2576,8 +2627,16 @@ class Agent:
             self.hud.status("act", self.describe(a))
             self.action_started = time.time()
             try:
+                sending_mail = self.is_email_send(a)
                 out.append(f"{i}. {a.get('type')}: {self.do(a)}")
                 log("ACTION:", self.describe(a))
+                if sending_mail:
+                    ok, seen = self.verify_sent()
+                    self.unverified_send = not ok
+                    log("SEND CHECK:", "confirmed" if ok else "NOT confirmed", "-", seen)
+                    out.append(f"   SEND CHECK: confirmed, {seen}." if ok else
+                               f"   SEND CHECK: NOT confirmed, {seen}. The email may still be a draft. Open the Sent "
+                               f"folder (or look in Drafts) and confirm before telling the user it was sent.")
             except ToolError as e:
                 out.append(f"{i}. {a.get('type')} FAILED: {e}")
                 failed = True
