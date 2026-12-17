@@ -470,6 +470,41 @@ def to_wav(raw: bytes) -> bytes:
     return buf.getvalue()
 
 
+def boost(raw: bytes) -> bytes:
+    """Make quiet speech louder (peak to about 90%, at most 8x) so short words like "yes" aren't missed."""
+    a = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
+    peak = float(np.abs(a).max()) if a.size else 0.0
+    if peak < 50:
+        return raw
+    gain = min(8.0, 29000.0 / peak)
+    return np.clip(a * gain, -32768, 32767).astype(np.int16).tobytes()
+
+
+def google_stt(raw: bytes, lang: str) -> str:
+    import speech_recognition as sr
+
+    pad = b"\x00\x00" * int(RATE * 0.4)
+    try:
+        return sr.Recognizer().recognize_google(sr.AudioData(pad + raw + pad, RATE, 2), language=lang).strip()
+    except sr.UnknownValueError:
+        return ""
+
+
+def transcribe_answer(raw: bytes) -> str:
+    """Second try for a short answer ("yes", "haan", "no") that the first pass missed."""
+    for lang in ("en-US", "hi-IN", "en-IN"):
+        if lang == SPEECH_LANG and lang != "en-IN":
+            continue
+        try:
+            text = google_stt(boost(raw), lang)
+        except Exception as e:
+            log("speech retry failed:", e)
+            return ""
+        if text:
+            return text
+    return ""
+
+
 def wispr_context() -> dict:
     """What Wispr Flow gets besides your voice: your usual words and the kind of app in front."""
     words = ["Hukum", "Claude", "ChatGPT", "WhatsApp", "Gmail"]
@@ -520,13 +555,7 @@ def transcribe(raw: bytes) -> str:
             return (r.json().get("transcript") or "").strip()
         except Exception as e:
             log("Sarvam speech failed, using Google:", e)
-    import speech_recognition as sr
-
-    pad = b"\x00\x00" * int(RATE * 0.3)
-    try:
-        return sr.Recognizer().recognize_google(sr.AudioData(pad + raw + pad, RATE, 2), language=SPEECH_LANG).strip()
-    except sr.UnknownValueError:
-        return ""
+    return google_stt(boost(raw), SPEECH_LANG)
 
 
 SPEAK_UNTIL = [0.0]  # the mic ignores sound until then, so it never hears its own voice
@@ -2703,7 +2732,7 @@ class Agent:
             if reason:
                 log("ASKING:", reason)
                 self.voice.say("Go ahead?")
-                approved = self.hud.confirm(f"Allow this?  {reason}")
+                approved = self.hud.confirm(f"{reason.rstrip(' .?!')}?  Say \"yes, go ahead\" or \"no\".")
                 log("APPROVAL:", reason, "->", "yes" if approved else "no")
                 if not approved:
                     out.append(f"{i}. The user said NO to: {reason}. Don't retry. Use done to tell them.")
@@ -2874,8 +2903,11 @@ WAKE_WORD = r"(?:hukum|hukam|hukm|hookum|hookam|hokum|huckum|hakum|hukum\W+ji|wh
 WAKE = re.compile(r"^\W*(?:(?:hey|hi|ok|okay|hello|arre)\W+)?" + WAKE_WORD + r"\b\W*", re.I)
 WAKE_ANY = re.compile(r"\b(?:hey\W+|ok\W+|okay\W+)?" + WAKE_WORD + r"\b\W*", re.I)
 REPORT = re.compile(r"\b(?:report (?:a |an |the |this )?(?:problem|issue|bug)|send (?:a |an )?(?:bug )?report)\b", re.I)
-YES = re.compile(r"^\W*(?:yes|yeah|yep|yup|sure|ok|okay|go ahead|do it|haan|ha|please do|confirm|send it|go|correct)\b", re.I)
-NO = re.compile(r"^\W*(?:no|nope|don'?t|cancel|stop|wait|nahi|nah)\b", re.I)
+YES = re.compile(r"^\W*(?:yes+|yess|yesh|yeh|yeah|yah|ya|yas|yep|yup|jes|sure|ok|okay|okey|alright|all right|right|"
+                 r"go ahead|go|do it|please do|proceed|confirm|correct|send|send it|haan|haa|han|ha|ji|haan ji|"
+                 r"bhej\w*|kar do|karo|chalo|theek hai|thik hai)\b", re.I)
+NO = re.compile(r"^\W*(?:no|nope|na|naa|nah|don'?t|cancel|stop|wait|abort|never mind|leave it|nahi|nahin|mat|"
+                r"ruk\w*)\b", re.I)
 STOP = re.compile(r"^\W*(?:stop|cancel|abort|wait|ruko|hold on)(?:\W+(?:it|that|now|please))*\W*$", re.I)
 SLEEP = re.compile(r"\b(?:stop listening|go to sleep|that'?s all|goodbye|bye bye|good night)\b", re.I)
 FOLLOWUP = float(env("FOLLOWUP_SECONDS", "60"))  # silence before going on standby (wake word needed)
@@ -3059,13 +3091,17 @@ class Controller:
             log("speech error:", e)
             text = ""
         secs = len(raw) / 2 / RATE
+        if not text and self.hud.pending and secs < 4:
+            text = transcribe_answer(raw)
+            if text:
+                log("HEARD (second try):", text)
         if text:
             log("HEARD:", text, f"({self.state}, {secs:.1f}s)")
             self.route(text)
         else:
             log(f"(couldn't make out {secs:.1f}s of speech)")
             if self.hud.pending and self.state != "off":
-                self.voice.say("Sorry, was that a yes or a no?")
+                self.voice.say("Didn't catch that. Say yes, go ahead. Or press Control Alt Y.")
 
     def route(self, text: str, typed: bool = False) -> None:
         """Decide what something you said (or typed) means right now."""
