@@ -2908,6 +2908,12 @@ YES = re.compile(r"^\W*(?:yes+|yess|yesh|yeh|yeah|yah|ya|yas|yep|yup|jes|sure|ok
                  r"bhej\w*|kar do|karo|chalo|theek hai|thik hai)\b", re.I)
 NO = re.compile(r"^\W*(?:no|nope|na|naa|nah|don'?t|cancel|stop|wait|abort|never mind|leave it|nahi|nahin|mat|"
                 r"ruk\w*)\b", re.I)
+CLEAR_YES = re.compile(r"^\W*(?:yes+|yeah|yep|yup|haan|go ahead|do it|send it|please do|confirm)\b", re.I)
+
+
+def is_yes(text: str) -> bool:
+    """A yes to "Go ahead?". A long sentence that merely starts with "ok" or "right" is a new request, not a yes."""
+    return bool(YES.match(text)) and (len(text.split()) <= 5 or bool(CLEAR_YES.match(text)))
 STOP = re.compile(r"^\W*(?:stop|cancel|abort|wait|ruko|hold on)(?:\W+(?:it|that|now|please))*\W*$", re.I)
 SLEEP = re.compile(r"\b(?:stop listening|go to sleep|that'?s all|goodbye|bye bye|good night)\b", re.I)
 FOLLOWUP = float(env("FOLLOWUP_SECONDS", "60"))  # silence before going on standby (wake word needed)
@@ -3113,7 +3119,7 @@ class Controller:
             if m and text[m.end():].strip(" ,."):
                 text = text[m.end():].strip(" ,.")
             self.last_activity = time.time()
-            if YES.match(text):
+            if is_yes(text):
                 self.hud.answer(True)
             elif NO.match(text):
                 self.hud.answer(False)
@@ -3140,7 +3146,7 @@ class Controller:
         if not self.hud.pending and time.time() - getattr(self.hud, "answered_at", 0) < 5 and (YES.match(text) or NO.match(text)):
             return  # you already answered with a key or click; this is the same answer
         if self.hud.pending:  # it asked "Shall I go ahead?"
-            if YES.match(text):
+            if is_yes(text):
                 self.hud.answer(True)
             elif NO.match(text):
                 self.hud.answer(False)
