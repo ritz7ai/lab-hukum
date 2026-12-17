@@ -1199,6 +1199,29 @@ class Screen:
             hwnd, name = fg_hwnd(), window_title(fg_hwnd())
         return f'"{clip(name, 50)}" ' + place_window(hwnd, where, monitor)
 
+    def window_op(self, sub: str, op: str) -> str:
+        """Minimise / maximise / restore / close every window whose title or app name contains `sub`. Instant."""
+        op = (op or "minimize").lower().replace("minimise", "minimize").replace("maximise", "maximize")
+        cmd = {"minimize": 6, "maximize": 3, "restore": 9}
+        if op not in cmd and op != "close":
+            raise ToolError("op must be minimize, maximize, restore or close.")
+        sub = (sub or "").lower().strip()
+        hits = []
+        for w in self.top_windows():
+            h = w.NativeWindowHandle
+            if not sub or sub in w.Name.lower() or sub in window_process(h).replace(".exe", ""):
+                hits.append((h, w.Name))
+        if not hits:
+            raise ToolError(f'No open window matches "{sub}". Open windows: {self.window_list()}')
+        for h, _ in hits:
+            if op == "close":
+                ctypes.windll.user32.PostMessageW(h, 0x0010, 0, 0)  # WM_CLOSE: the app may still ask to save
+            else:
+                ctypes.windll.user32.ShowWindow(h, cmd[op])
+        names = ", ".join(clip(n, 40) for _, n in hits[:4]) + (f" +{len(hits) - 4} more" if len(hits) > 4 else "")
+        done = {"minimize": "Minimised", "maximize": "Maximised", "restore": "Restored", "close": "Closed"}[op]
+        return f"{done} {len(hits)} window(s): {names}"
+
     def window_list(self, exclude: str = "", limit: int = 12) -> str:
         names = []
         for w in self.top_windows():
@@ -1709,9 +1732,10 @@ TOOLS = [
                        "the window in front. Put steps you are sure of in ONE call. Stops at the first failure.",
         "input_schema": {"type": "object", "properties": {
             "actions": {"type": "array", "items": {"type": "object", "properties": {
-                "type": {"type": "string", "enum": ["open", "focus", "place", "click", "click_xy", "drag", "type", "key",
+                "type": {"type": "string", "enum": ["open", "focus", "place", "window", "click", "click_xy", "drag", "type", "key",
                                                     "scroll", "wait", "powershell", "gmail_compose", "highlight"]},
                 "target": {"type": "string", "description": "open: app name, exe, URL, file/folder path or ms-settings: page. focus/place: part of a window title (place without target = the window in front)."},
+                "op": {"type": "string", "enum": ["minimize", "maximize", "restore", "close"], "description": "window: what to do with every window whose title or app name contains target (e.g. target 'chrome' op 'minimize'). Instant."},
                 "monitor": {"type": "string", "description": "place: which screen: main (default), left, middle, right, a number counted from the left, or 'with:<window title>' for the screen that window is on."},
                 "where": {"type": "string", "description": "place: left, right, top, bottom, top-left, top-right, bottom-left, bottom-right, left-third, middle-third, right-third, full, or 'x,y,w,h' fractions of the main screen like '0,0,0.5,0.6'."},
                 "id": {"type": "integer", "description": "Element id from the latest list (click, type, scroll, highlight)."},
@@ -1841,6 +1865,7 @@ ROUTES THAT WORK
 - Leave the user's window layout alone: don't maximise, minimise or move windows unless the command asks for it.
 - Do the job the way the user would see it done. Never swap in a different method (e.g. generating an image file instead of drawing) without asking with done first.
 - An app opened but isn't in front: `focus` it by title.
+- Minimise, maximise, restore or close windows with the `window` action (target = part of the title or the app, e.g. "chrome"); it handles all matching windows at once and is instant. Never write PowerShell with Add-Type for this: it takes seconds.
 - Moving YOU (the Hukum orb), e.g. "bring yourself to the middle screen": `place` with target "orb" and `monitor`. You can't see your own orb in the window list; that's normal.
 - Apps' own keyboard shortcuts beat hunting through small panels. Berrycast (screen recorder, must be running): ctrl+alt+r starts recording, ctrl+alt+p pauses or resumes, ctrl+alt+c shows or hides its control bar. Don't click its side tab. After starting, check (control bar, timer or a screenshot) before saying it's recording.
 - The console window titled "Hukum" shows YOUR OWN log. It is not another program; ignore it when reading the screen.
@@ -2490,6 +2515,8 @@ class Agent:
             return f"Opening {clip(a.get('target'), 60)}"
         if t == "focus":
             return f"Switching to {clip(a.get('target'), 60)}"
+        if t == "window":
+            return f"{(a.get('op') or 'minimize').capitalize()} {clip(a.get('target') or 'windows', 40)}"
         if t == "place":
             scr = a.get("monitor") or "main"
             return f"Moving {clip(a.get('target') or 'the window', 40)} to the {a.get('where')} of the {scr} screen"
@@ -2578,6 +2605,8 @@ class Agent:
             return open_target(a["target"])
         if t == "focus":
             return self.screen.focus(a.get("target") or "")
+        if t == "window":
+            return self.screen.window_op(a.get("target") or "", a.get("op") or "minimize")
         if t == "place":
             if re.fullmatch(r"\s*(?:the\s+)?(?:hukum|orb|hukum orb|yourself|you|your orb)\s*", a.get("target") or "", re.I):
                 which = a.get("monitor") or "main"
