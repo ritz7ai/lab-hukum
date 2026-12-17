@@ -314,12 +314,11 @@ def ensure_brain() -> None:
             choice = "api"  # already set up with an API key: keep working as before
         else:
             print("""
-Which AI should think for Hukum?
-  1  My Claude subscription (Pro or Max)   - uses the official Claude Code app
-  2  My ChatGPT subscription (Plus or Pro) - uses the official Codex app
-  3  An Anthropic API key                  - fastest, pay per use
+Which subscription should Hukum use? You'll sign in to it in your browser.
+  1  Claude (Pro or Max)    - through the official Claude Code app
+  2  ChatGPT (Plus or Pro)  - through the official Codex app
 """)
-            choice = {"1": "claude", "2": "codex", "3": "api"}.get(input("Type 1, 2 or 3 [1]: ").strip() or "1", "claude")
+            choice = {"1": "claude", "2": "codex"}.get(input("Type 1 or 2 [1]: ").strip() or "1", "claude")
         save_env("BRAIN", choice)
         BRAIN = choice
     if BRAIN == "api":
@@ -896,7 +895,8 @@ class Orb:
             pass
         m.add_cascade(label="Microphone", menu=mics)
         brains = tk.Menu(m, tearoff=0)
-        for kind in ("claude", "codex", "api"):
+        has_key = os.getenv("ANTHROPIC_API_KEY", "").startswith("sk-ant-")
+        for kind in ("claude", "codex", "api") if has_key else ("claude", "codex"):  # API key only if one is set up
             brains.add_command(label=("● " if kind == BRAIN else "   ") + BRAIN_LABEL[kind],
                                command=lambda k=kind: self.ctl.set_brain(k))
         m.add_cascade(label="AI", menu=brains)

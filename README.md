@@ -14,31 +14,33 @@ by voice. A small floating orb shows what it's doing. Say "Hukum" to wake it, an
 > It asks you before anything that sends, deletes, moves, posts, pays or changes settings, but it
 > can still get things wrong. Use it at your own risk.
 
-## Which AI does the thinking? You choose
+## Sign in with your own subscription
 
-| Option | What you need | Speed |
+Hukum thinks with **your own Claude or ChatGPT plan**. No API key needed.
+
+| Your plan | What setup does | Speed |
 |---|---|---|
-| **Your Claude subscription** | Claude Pro or Max. Hukum uses the official **Claude Code** app, which setup installs for you. | Good (about 5–10 s a command) |
-| **Your ChatGPT subscription** | ChatGPT Plus or Pro. Hukum uses the official **Codex** app, which setup installs for you. | Good (newest option, least tested) |
-| **An Anthropic API key** | A key from console.anthropic.com. You pay per use. | Fastest (about 3–5 s) |
+| **Claude Pro or Max** | Installs the official **Claude Code** app and opens Claude's sign-in page | About 5–10 s a command |
+| **ChatGPT Plus or Pro** | Installs the official **Codex** app and opens ChatGPT's sign-in page | Similar (newest option, least tested) |
 
-You sign in inside Claude Code or Codex, in their own browser window. **Hukum never sees,
-copies or stores your Claude or ChatGPT login.** It only starts those apps on your PC and lets
-them use Hukum's tools. Usage counts against your own plan. Hukum is not made by, or affiliated
-with, Anthropic or OpenAI.
+You sign in on Claude's or OpenAI's own page in your browser. **Hukum never sees, copies or stores
+your login.** It only starts Claude Code or Codex on your PC and lets them use Hukum's tools, and
+usage counts against your own plan. Hukum is not made by, or affiliated with, Anthropic or OpenAI.
+
+Developers who prefer an Anthropic API key can set `BRAIN=api` and `ANTHROPIC_API_KEY` in `.env`.
 
 ## What you need
 
 - Windows 10 or 11, and a microphone
-- One of the three options above
+- A Claude Pro/Max or ChatGPT Plus/Pro plan
 - Python 3.10 or newer (setup installs Python 3.12 for you if it's missing)
 
 ## Set up (once)
 
 1. Unzip the folder anywhere, for example Documents.
 2. Double-click **setup.bat**. It takes 1–2 minutes.
-3. Double-click **run.bat**. Type `I AGREE`, then pick 1, 2 or 3. For a subscription, it offers to
-   install Claude Code or Codex and opens their sign-in page.
+3. Double-click **run.bat**. Type `I AGREE`, then pick 1 (Claude) or 2 (ChatGPT). It installs Claude
+   Code or Codex if needed and opens the sign-in page in your browser. Sign in with your plan.
 
 You can switch later: right-click the orb, then **AI**.
 
