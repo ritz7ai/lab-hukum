@@ -118,7 +118,7 @@ def brain_name(v: str) -> str:
 
 BRAIN = brain_name(env("BRAIN", "api"))
 CLAUDE_FAST = env("CLAUDE_CODE_MODEL_FAST", "haiku")  # with your Claude subscription
-CLAUDE_SMART = env("CLAUDE_CODE_MODEL_SMART", "opus")
+CLAUDE_SMART = env("CLAUDE_CODE_MODEL_SMART", "sonnet")  # opus is much slower through Claude Code
 CODEX_MODEL = env("CODEX_MODEL", "")  # empty = Codex's own default
 CODEX_EFFORT = env("CODEX_EFFORT", "low")
 BRAIN_TIMEOUT = float(env("BRAIN_TIMEOUT", "600"))
@@ -1442,9 +1442,13 @@ _shot_lock = threading.Lock()
 
 
 def record_shot(label: str) -> None:
-    """Testing/showcase (DEV_INBOX=1): save the whole main screen to logs/shots with a caption."""
-    if not DEV_INBOX:
-        return
+    """Testing/showcase (DEV_INBOX=1): save the whole main screen to logs/shots with a caption.
+    Runs in the background so it never slows a command down."""
+    if DEV_INBOX:
+        threading.Thread(target=_record_shot, args=(label,), daemon=True).start()
+
+
+def _record_shot(label: str) -> None:
     try:
         folder = os.path.join(LOG_DIR, "shots")
         os.makedirs(folder, exist_ok=True)
@@ -1937,7 +1941,7 @@ class CliBrain:
     """Thinking with your subscription: runs the official claude / codex app for each command. Its tool
     calls arrive through the Bridge and run here, on Hukum's worker thread (screen reading needs that)."""
 
-    GRACE = 4.0  # seconds it may take to wrap up after `done`
+    GRACE = 0.5  # after `done` we have the answer: don't wait for the app's closing words
 
     def __init__(self, agent):
         self.agent = agent
@@ -2253,10 +2257,13 @@ class Agent:
                                 and time.time() - getattr(self, "last_done_at", 0) < 180)
         record_shot(f"Command: {command}")
         self.system = [{"type": "text", "text": system_prompt(self.memory), "cache_control": {"type": "ephemeral"}}]
+        t_ui = time.time()
         try:
             ui = self.screen.snapshot()
         except Exception as e:
             ui = f"(couldn't read the screen: {e})"
+        if time.time() - t_ui > 1.5:
+            log(f"Reading the screen took {time.time() - t_ui:.1f}s ({clip(window_title(fg_hwnd()), 50)})")
         msgs = self._history()
         first = len(msgs)
         msgs.append({"role": "user", "content": [{"type": "text", "text": f"Command: {command}\n\nScreen now:\n{ui}"}]})
